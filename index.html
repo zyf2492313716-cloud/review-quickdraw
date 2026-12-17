@@ -1,0 +1,517 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>审稿快枪手｜三问</title>
+<style>
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#0f221c;overscroll-behavior:none;}
+  body{display:flex;align-items:center;justify-content:center;font-family:"Songti SC","STSong","Noto Serif CJK SC",serif;}
+  .stage{position:relative;width:min(100vw,430px);height:min(100dvh,932px);max-height:100dvh;box-shadow:0 24px 80px rgba(0,0,0,.4);overflow:hidden;}
+  canvas{display:block;width:100%;height:100%;touch-action:none;user-select:none;-webkit-user-select:none;}
+</style>
+</head>
+<body>
+<div class="stage"><canvas id="game"></canvas></div>
+<script>
+(() => {
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+const SANS = '"DIN Alternate","Avenir Next Condensed",Arial,sans-serif';
+const SERIF = '"Songti SC","STSong","Noto Serif CJK SC","Source Han Serif SC",serif';
+const C = {
+  bg1:'#0f241d', bg2:'#1b3c30', ink:'#1b2822', ink2:'#4a5a52', paper:'#f4eddc', paper2:'#fbf7ec',
+  red:'#c23b2e', red2:'#a62b21', gold:'#b58a45', cream:'#f6eedc', green:'#24483b', dim:'rgba(246,238,220,.62)'
+};
+let W=390, H=844, DPR=1;
+let grain=null;
+function resize(){
+  const r = cv.getBoundingClientRect();
+  W = Math.max(320, r.width); H = Math.max(560, r.height); DPR = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = Math.round(W*DPR); cv.height = Math.round(H*DPR);
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  buildGrain();
+}
+function buildGrain(){
+  grain = document.createElement('canvas'); grain.width=120; grain.height=120;
+  const g = grain.getContext('2d'); const id=g.createImageData(120,120);
+  for(let i=0;i<id.data.length;i+=4){ const v=180+Math.random()*70; id.data[i]=v; id.data[i+1]=v; id.data[i+2]=v; id.data[i+3]=10+Math.random()*18; }
+  g.putImageData(id,0,0);
+}
+
+const ROUNDS = [
+  {segs:[{t:'摘要写 '},{t:'420 例',k:1},{t:'，方法写 '},{t:'418 例',k:1},{t:'，表 1 合计 '},{t:'416 例',k:1},{t:'，作者称 '},{t:'三处一致',bad:1},{t:'。'}], tip:'420 ≠ 418 ≠ 416，样本量三处对不上。'},
+  {segs:[{t:'共发放 '},{t:'86 份',k:1},{t:'，回收有效 '},{t:'79 份',k:1},{t:'，有效回收率 '},{t:'93.0%',bad:1},{t:'。'}], tip:'79 ÷ 86 = 91.9%，不是 93.0%。'},
+  {segs:[{t:'干预后评分下降 '},{t:'4.2 分',k:1},{t:'，'},{t:'p = 0.052',bad:1},{t:'，作者写差异有统计学意义。'}], tip:'p = 0.052 大于 0.05，不能称有统计学意义。'},
+  {segs:[{t:'前瞻性随机对照试验，'},{t:'伦理批件齐全',k:1},{t:'，'},{t:'临床试验注册号缺失',bad:1},{t:'。'}], tip:'前瞻性 RCT 应在首例入组前完成注册。'},
+  {segs:[{t:'共 '},{t:'60 例',k:1},{t:'受试者，随机分 '},{t:'3 组',k:1},{t:'，每组 '},{t:'25 例',bad:1},{t:'。'}], tip:'3 × 25 = 75，和 60 例对不上。'},
+  {segs:[{t:'随访 12 个月，失访 '},{t:'18 例',k:1},{t:'，失访率 '},{t:'12%',bad:1},{t:'（共 200 例）。'}], tip:'18 ÷ 200 = 9%，不是 12%。'},
+  {segs:[{t:'OR = 0.32（'},{t:'95% CI 0.98–1.04',k:1},{t:'），作者仍写 '},{t:'P < 0.05',bad:1},{t:'。'}], tip:'置信区间跨过 1，不该得出 P < 0.05。'},
+  {segs:[{t:'剔除失访者后分析，作者仍称 '},{t:'意向性分析',bad:1},{t:'，样本 '},{t:'120 例',k:1},{t:'。'}], tip:'只分析完成随访者，不是意向性分析。'},
+  {segs:[{t:'横断面调查 r = 0.62，作者写 '},{t:'因果成立',bad:1},{t:'，样本 '},{t:'300 例',k:1},{t:'。'}], tip:'横断面相关性，不能直接推出因果。'},
+  {segs:[{t:'基线 '},{t:'P = 0.001',k:1},{t:'，作者称 '},{t:'两组均衡',bad:1},{t:'，随访 '},{t:'12 个月',k:1},{t:'。'}], tip:'基线 P = 0.001，两组并不均衡。'},
+  {segs:[{t:'摘要结论写 '},{t:'A 优于 B',bad:1},{t:'，正文结果写 '},{t:'A 与 B 无差异',k:1},{t:'。'}], tip:'摘要结论和正文结果相反。'},
+  {segs:[{t:'多中心研究，共 '},{t:'3 家医院',k:1},{t:'，作者 '},{t:'未做中心校正',bad:1},{t:'，纳入 '},{t:'240 例',k:1},{t:'。'}], tip:'多中心数据没做中心校正。'},
+  {segs:[{t:'OR = 0.32（'},{t:'95% CI 0.98–1.04',k:1},{t:'），作者称 '},{t:'差异有统计学意义',bad:1},{t:'。'}], tip:'置信区间跨过 1，不能说有统计学意义。'},
+  {segs:[{t:'三项不良反应发生率 '},{t:'12%',k:1},{t:'、'},{t:'15%',k:1},{t:'、'},{t:'8%',k:1},{t:'，作者合计 '},{t:'45%',bad:1},{t:'。'}], tip:'12 + 15 + 8 = 35%，不是 45%。'},
+  {segs:[{t:'收缩压下降 '},{t:'5.2 ± 1.1 mmHg',k:1},{t:'，作者称 '},{t:'下降 8 mmHg 以上',bad:1},{t:'。'}], tip:'均值 5.2，和“8 以上”对不上。'},
+  {segs:[{t:'治疗组 '},{t:'30 例',k:1},{t:'，'},{t:'29 例有效',k:1},{t:'，作者写 '},{t:'有效率 100%',bad:1},{t:'。'}], tip:'29 ÷ 30 = 96.7%，不是 100%。'},
+  {segs:[{t:'年龄 '},{t:'18–65 岁',k:1},{t:'，平均 '},{t:'72.4 岁',bad:1},{t:'，样本 '},{t:'96 例',k:1},{t:'。'}], tip:'平均年龄 72.4，已经超出 18–65 岁。'},
+  {segs:[{t:'摘要注册号 '},{t:'ChiCTR-123',k:1},{t:'，方法写 '},{t:'ChiCTR-456',bad:1},{t:'，伦理号 '},{t:'2024-017',k:1},{t:'。'}], tip:'同一篇稿子，两个注册号对不上。'}
+];
+
+const G = {
+  mode:'intro', score:0, best:0, combo:0, maxCombo:0, hearts:3, caught:0, attempts:0,
+  timeLeft:60, roundIdx:0, deck:[], round:null, layout:null, tokens:[],
+  locked:false, lockUntil:0, feedback:null, selected:null, roundStart:0, roundDur:5200,
+  enterAt:0, shakeAt:0, wrongAt:0, overAt:0, toast:null, toastUntil:0,
+  catchCount:0, correctStreak:0, lastTickSec:0
+};
+try { G.best = Number(localStorage.getItem('shengao_best') || 0) || 0; } catch(e){}
+
+let audioCtx = null;
+let muted = false;
+function sfx(kind){
+  if(muted) return;
+  try{
+    if(!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const t = audioCtx.currentTime;
+    if(kind === 'correct'){
+      const o=audioCtx.createOscillator(), g=audioCtx.createGain();
+      o.type='sine'; o.frequency.setValueAtTime(220,t); o.frequency.exponentialRampToValueAtTime(110,t+.12);
+      g.gain.setValueAtTime(.16,t); g.gain.exponentialRampToValueAtTime(.001,t+.16); o.connect(g).connect(audioCtx.destination); o.start(t); o.stop(t+.17);
+    } else if(kind === 'wrong'){
+      const o=audioCtx.createOscillator(), g=audioCtx.createGain();
+      o.type='triangle'; o.frequency.setValueAtTime(130,t); o.frequency.exponentialRampToValueAtTime(70,t+.2);
+      g.gain.setValueAtTime(.18,t); g.gain.exponentialRampToValueAtTime(.001,t+.22); o.connect(g).connect(audioCtx.destination); o.start(t); o.stop(t+.23);
+    } else if(kind === 'go'){
+      const o=audioCtx.createOscillator(), g=audioCtx.createGain();
+      o.type='sine'; o.frequency.setValueAtTime(392,t); g.gain.setValueAtTime(.1,t); g.gain.exponentialRampToValueAtTime(.001,t+.12);
+      o.connect(g).connect(audioCtx.destination); o.start(t); o.stop(t+.13);
+    }
+  }catch(e){}
+}
+
+function shuffle(a){ for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; }
+function startGame(){
+  G.mode='play'; G.score=0; G.combo=0; G.maxCombo=0; G.hearts=3; G.caught=0; G.attempts=0; G.timeLeft=60;
+  G.deck = shuffle([...ROUNDS.keys()]); G.roundIdx=0; G.feedback=null; G.selected=null; G.locked=false; G.toast=null;
+  G.correctStreak=0; G.lastTickSec=60;
+  loadRound();
+}
+function loadRound(){
+  if(G.roundIdx >= G.deck.length){ G.deck=shuffle([...ROUNDS.keys()]); G.roundIdx=0; }
+  const idx = G.deck[G.roundIdx++];
+  G.round = ROUNDS[idx];
+  G.selected=null; G.feedback=null; G.locked=false;
+  G.roundStart=performance.now(); G.enterAt=performance.now();
+  const prog = 1 - G.timeLeft/60;
+  G.roundDur = 5400 - 1900*Math.max(0,Math.min(1,prog));
+  G.layout = layoutRound();
+}
+const CARD = { x:18, w:0, y:116, h:0 };
+function cardGeom(){
+  CARD.w = W - 36;
+  CARD.y = 112;
+  CARD.h = Math.min(520, H - 244);
+  return CARD;
+}
+function layoutRound(){
+  const geom = cardGeom();
+  const innerX = geom.x + 30, innerW = geom.w - 60;
+  const fs = W < 370 ? 20 : 22;
+  const lineH = fs * 1.82;
+  ctx.font = `600 ${fs}px ${SERIF}`;
+  const tokens=[]; const lines=[[]]; let x=0, line=0;
+  const pushLine=()=>{ line++; lines.push([]); x=0; };
+  const r = G.round;
+  for(const seg of r.segs){
+    if(seg.k || seg.bad){
+      const w = ctx.measureText(seg.t).width + 6;
+      if(x + w > innerW && x > 0) pushLine();
+      const item = {text:seg.t, token:true, bad:!!seg.bad, x, line, w};
+      lines[line].push(item); tokens.push(item); x += w;
+    } else {
+      for(const ch of seg.t){
+        const w = ctx.measureText(ch).width;
+        const isPunct = '，。、；：？！）》」』%'.includes(ch);
+        if(x + w > innerW && x > 0 && !isPunct) pushLine();
+        lines[line].push({text:ch, token:false, x, line, w});
+        x += w;
+      }
+    }
+  }
+  // vertical center text block in upper-middle of card
+  const bodyTop = geom.y + 122;
+  const bodyH = geom.h - 210;
+  const textH = lines.length * lineH;
+  const startY = bodyTop + Math.max(0, (bodyH - textH) * 0.34);
+  const tk = tokens.map(t=>{
+    const lineArr = lines[t.line]; const lineW = lineArr.reduce((s,i)=>s+i.w,0);
+    const lineOffset = (innerW - lineW)/2; // center each line
+    const tx = innerX + lineOffset + t.x;
+    const ty = startY + t.line*lineH;
+    return {text:t.text, bad:t.bad, x:tx, y:ty - fs*0.9, w:t.w, h:fs*1.42, line:t.line};
+  });
+  return {lines, lineW:innerW, innerX, linesCount:lines.length, startY, lineH, fs, lineOffsetPerLine:lines.map(l=>Math.max(-10,(innerW-l.reduce((s,i)=>s+i.w,0))/2)), tokens:tk, bodyTop, bodyH};
+}
+
+function roundRect(x,y,w,h,r){
+  ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
+}
+function heart(cx,cy,s,filled,alpha=1){
+  ctx.save(); ctx.globalAlpha=alpha; ctx.translate(cx,cy); ctx.scale(s/16,s/16);
+  ctx.beginPath(); ctx.moveTo(0,5);
+  ctx.bezierCurveTo(-12,-4,-10,-14,-2,-11); ctx.bezierCurveTo(0,-10.5,1,-9,0,-8);
+  ctx.bezierCurveTo(1,-9,2,-10.5,4,-11); ctx.bezierCurveTo(12,-14,14,-4,2,5); ctx.closePath();
+  if(filled){ ctx.fillStyle=C.red; ctx.fill(); } else { ctx.strokeStyle='rgba(246,238,220,.35)'; ctx.lineWidth=1.8; ctx.stroke(); }
+  ctx.restore();
+}
+
+function drawBackground(now){
+  const g = ctx.createLinearGradient(0,0,W*0.4,H);
+  g.addColorStop(0,C.bg1); g.addColorStop(.55,C.bg2); g.addColorStop(1,'#10251e');
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+  const glow = ctx.createRadialGradient(W*.5, H*.18, 10, W*.5, H*.22, W*.95);
+  glow.addColorStop(0,'rgba(246,237,214,.13)'); glow.addColorStop(.6,'rgba(246,237,214,.03)'); glow.addColorStop(1,'rgba(0,0,0,0)');
+  ctx.fillStyle=glow; ctx.fillRect(0,0,W,H);
+  if(grain){ ctx.save(); ctx.globalAlpha=.55; ctx.fillStyle=ctx.createPattern(grain,'repeat'); ctx.fillRect(0,0,W,H); ctx.restore(); }
+  // faint oversized watermark
+  ctx.save(); ctx.globalAlpha=.035; ctx.fillStyle='#fff8e8'; ctx.font=`800 ${W*0.52}px ${SERIF}`; ctx.textAlign='center';
+  ctx.translate(W*.5,H*.55); ctx.rotate(-.18); ctx.fillText('三问',0,0); ctx.restore();
+}
+
+function drawIntro(now){
+  const cx=W/2;
+  // top brand
+  ctx.textAlign='left'; ctx.fillStyle=C.gold; ctx.font=`600 13px ${SERIF}`;
+  ctx.fillText('三问 · 60 秒审稿挑战', 24, 48);
+  drawSeal(24, 64, 34, '三问');
+  // title
+  ctx.fillStyle=C.cream; ctx.textAlign='left';
+  ctx.font=`800 ${Math.min(58,W*0.145)}px ${SERIF}`;
+  ctx.fillText('审稿', 24, 172);
+  ctx.fillText('快枪手', 24, 172+Math.min(66,W*0.165));
+  ctx.fillStyle=C.red; ctx.fillRect(26, 258, 64, 5);
+  ctx.fillStyle=C.dim; ctx.font=`400 16px ${SERIF}`;
+  ctx.fillText('60 秒，圈出每份稿子里', 26, 298);
+  ctx.fillText('最该打回的那一处。', 26, 324);
+  // sample sheet
+  const sy=370, sx=24, sw=W-48, sh=250;
+  ctx.save(); ctx.translate(cx,sy+sh/2); ctx.rotate(-.018); ctx.translate(-cx,-(sy+sh/2));
+  ctx.shadowColor='rgba(0,0,0,.35)'; ctx.shadowBlur=28; ctx.shadowOffsetY=14;
+  ctx.fillStyle=C.paper2; roundRect(sx,sy,sw,sh,8); ctx.fill();
+  ctx.shadowColor='transparent';
+  ctx.fillStyle=C.red; ctx.fillRect(sx+22,sy+22,4,sh-44);
+  ctx.fillStyle=C.ink2; ctx.font=`500 11px ${SERIF}`; ctx.textAlign='left'; ctx.fillText('匿名稿件 · 第 01 份', sx+40, sy+42);
+  ctx.fillStyle=C.ink; ctx.font=`600 19px ${SERIF}`;
+  ctx.fillText('摘要写 420 例，方法写', sx+40, sy+86);
+  ctx.fillText('418 例，表 1 合计 416 例。', sx+40, sy+116);
+  ctx.fillText('作者称：三处一致。', sx+40, sy+146);
+  ctx.save(); ctx.strokeStyle=C.red; ctx.lineWidth=3.2; ctx.beginPath(); ctx.ellipse(sx+154, sy+139, 46, 15, -.02, 0, Math.PI*2); ctx.stroke(); ctx.restore();
+  ctx.fillStyle=C.red2; ctx.font=`700 13px ${SERIF}`; ctx.textAlign='right'; ctx.fillText('圈这里？', sx+sw-22, sy+146); ctx.textAlign='left';
+  ctx.fillStyle=C.ink2; ctx.font=`400 12px ${SERIF}`; ctx.fillText('点中硬伤得分，圈错或漏看扣一颗心。', sx+40, sy+196);
+  ctx.fillStyle='rgba(27,40,34,.4)'; ctx.font=`500 10px ${SANS}`; ctx.fillText('P.1 / 1', sx+sw-62, sy+sh-18);
+  ctx.restore();
+  // start button
+  const bw=W-48, bh=60, bx=24, by=H-140;
+  ctx.save(); ctx.shadowColor='rgba(0,0,0,.3)'; ctx.shadowBlur=18; ctx.shadowOffsetY=8;
+  ctx.fillStyle=C.red; roundRect(bx,by,bw,bh,8); ctx.fill(); ctx.restore();
+  ctx.fillStyle='#fff6e8'; ctx.font=`700 21px ${SERIF}`; ctx.textAlign='center'; ctx.fillText('开始审稿  →', W/2, by+38);
+  ctx.fillStyle='rgba(246,238,220,.55)'; ctx.font=`400 12px ${SERIF}`; ctx.fillText('3 颗心 · 60 秒 · 圈错扣心', W/2, by+86);
+  if(G.best>0){ ctx.fillStyle=C.gold; ctx.font=`600 12px ${SERIF}`; ctx.fillText(`历史最高 ${G.best} 分`, W/2, by-18); }
+  // store button rect for hit
+  G.introBtn={x:bx,y:by,w:bw,h:bh};
+}
+
+function drawSeal(x,y,s,text){
+  ctx.save(); ctx.strokeStyle=C.red; ctx.lineWidth=1.8; ctx.strokeRect(x,y,s,s);
+  ctx.fillStyle=C.red; ctx.font=`700 ${s*0.38}px ${SERIF}`; ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText(text.slice(0,2), x+s/2, y+s*0.42); ctx.fillText(text.slice(2,4)||'', x+s/2, y+s*0.74);
+  ctx.restore(); ctx.textBaseline='alphabetic';
+}
+
+function drawHUD(now){
+  ctx.textAlign='left'; ctx.fillStyle='rgba(246,238,220,.56)'; ctx.font=`500 11px ${SERIF}`; ctx.fillText('得分', 24, 34);
+  ctx.fillStyle=C.cream; ctx.font=`800 32px ${SANS}`; ctx.fillText(String(G.score), 24, 68);
+  // timer center
+  const t=Math.max(0,Math.ceil(G.timeLeft));
+  ctx.textAlign='center'; ctx.fillStyle= t<=10 ? '#e87062' : C.cream; ctx.font=`800 30px ${SANS}`; ctx.fillText(`${t}″`, W/2, 56);
+  ctx.fillStyle='rgba(246,238,220,.5)'; ctx.font=`500 10px ${SERIF}`; ctx.fillText('剩余时间', W/2, 74);
+  // hearts right
+  for(let i=0;i<3;i++) heart(W-36-i*25, 42, 19, i<G.hearts, i<G.hearts?1:.6);
+  // combo
+  if(G.combo>=2){
+    ctx.textAlign='right'; ctx.fillStyle=C.gold; ctx.font=`700 14px ${SERIF}`; ctx.fillText(`连击 ×${Math.min(G.combo,5)}`, W-24, 76);
+  }
+  // progress bar
+  const bx=24, bw=W-48, by=92;
+  ctx.fillStyle='rgba(246,238,220,.14)'; roundRect(bx,by,bw,4,2); ctx.fill();
+  const ratio=Math.max(0,Math.min(1,G.timeLeft/60));
+  const gr=ctx.createLinearGradient(bx,0,bx+bw,0); gr.addColorStop(0,C.red); gr.addColorStop(1,'#e0725e');
+  ctx.fillStyle=gr; roundRect(bx,by,Math.max(0,bw*ratio),4,2); ctx.fill();
+}
+
+function drawPlay(now){
+  drawHUD(now);
+  const geom = cardGeom();
+  const lay = G.layout;
+  const enter = Math.min(1, (now - G.enterAt) / 220);
+  const ease = 1 - Math.pow(1-enter, 3);
+  let shakeX=0;
+  if(now - G.shakeAt < 180){ shakeX = Math.sin((now-G.shakeAt)/18)*6*(1-(now-G.shakeAt)/180); }
+  ctx.save();
+  ctx.translate(shakeX, (1-ease)*14); ctx.globalAlpha = ease;
+  // card shadow
+  ctx.save(); ctx.shadowColor='rgba(0,0,0,.35)'; ctx.shadowBlur=30; ctx.shadowOffsetY=16;
+  ctx.fillStyle=C.paper2; roundRect(geom.x,geom.y,geom.w,geom.h,10); ctx.fill(); ctx.restore();
+  // top tape stripe
+  ctx.save(); roundRect(geom.x,geom.y,geom.w,geom.h,10); ctx.clip();
+  ctx.fillStyle='rgba(194,59,46,.9)'; ctx.fillRect(geom.x,geom.y,geom.w,6);
+  // ruled lines
+  ctx.strokeStyle='rgba(27,40,34,.045)'; ctx.lineWidth=1;
+  for(let ly=geom.y+122; ly<geom.y+geom.h-90; ly+=38){ ctx.beginPath(); ctx.moveTo(geom.x+28,ly); ctx.lineTo(geom.x+geom.w-28,ly); ctx.stroke(); }
+  ctx.restore();
+  // header
+  ctx.fillStyle='rgba(27,40,34,.55)'; ctx.font=`500 11px ${SERIF}`; ctx.textAlign='left';
+  ctx.fillText(`匿名稿件 · 第 ${String(G.roundIdx).padStart(2,'0')} 份`, geom.x+30, geom.y+38);
+  // round timer bar inside card
+  const elapsed = now - G.roundStart;
+  const leftRatio = Math.max(0, 1 - elapsed / G.roundDur);
+  if(!G.locked){
+    ctx.fillStyle='rgba(27,40,34,.10)'; roundRect(geom.x+30, geom.y+54, geom.w-60, 3, 1.5); ctx.fill();
+    ctx.fillStyle= leftRatio<.28 ? C.red : 'rgba(27,40,34,.45)';
+    roundRect(geom.x+30, geom.y+54, (geom.w-60)*leftRatio, 3, 1.5); ctx.fill();
+  }
+  // stamp
+  if(G.feedback){
+    const good = G.feedback.kind==='correct';
+    ctx.save(); ctx.translate(geom.x+geom.w-54, geom.y+44); ctx.rotate(good?-.12:.09);
+    ctx.strokeStyle=good?C.red:'#7d837d'; ctx.lineWidth=1.6; ctx.strokeRect(-24,-14,48,28);
+    ctx.fillStyle=good?C.red:'#7d837d'; ctx.font=`700 13px ${SERIF}`; ctx.textAlign='center'; ctx.fillText(good?'抓到了':'漏/错', 0, 4.5);
+    ctx.restore();
+  }
+  // manuscript text
+  ctx.font=`600 ${lay.fs}px ${SERIF}`; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+  ctx.fillStyle=C.ink;
+  const tokenByKey = new Map(lay.tokens.map(t=>[t.y+':'+t.x, t]));
+  for(let li=0; li<lay.lines.length; li++){
+    const line = lay.lines[li]; const offset = lay.lineOffsetPerLine[li];
+    const y = lay.startY + li*lay.lineH;
+    let drawX = lay.innerX + offset;
+    for(const item of line){
+      const token = lay.tokens.find(t=>t.y === y - lay.fs*0.9 && Math.abs(t.x - drawX) < 0.8);
+      if(token){
+        const chosen = G.selected === token;
+        const isBad = token.bad;
+        const revealed = G.feedback && G.locked && isBad;
+        // token background
+        if(chosen && goodFeedback()){ ctx.fillStyle='rgba(194,59,46,.15)'; roundRect(drawX-2, y-lay.fs*1.08, token.w+4, lay.fs*1.5, 4); ctx.fill(); }
+        else if(chosen && !goodFeedback()){ ctx.fillStyle='rgba(125,131,125,.18)'; roundRect(drawX-2, y-lay.fs*1.08, token.w+4, lay.fs*1.5, 4); ctx.fill(); }
+        else if(revealed){ ctx.fillStyle='rgba(194,59,46,.15)'; roundRect(drawX-2, y-lay.fs*1.08, token.w+4, lay.fs*1.5, 4); ctx.fill(); }
+        else { ctx.fillStyle='rgba(255,255,255,.6)'; roundRect(drawX-2, y-lay.fs*1.08, token.w+4, lay.fs*1.5, 4); ctx.fill(); }
+        // dashed candidate underline
+        if(!chosen && !(revealed)){ ctx.save(); ctx.strokeStyle='rgba(194,59,46,.42)'; ctx.lineWidth=1.4; ctx.setLineDash([3,3]); ctx.beginPath(); ctx.moveTo(drawX, y+6); ctx.lineTo(drawX+token.w-4, y+6); ctx.stroke(); ctx.restore(); }
+        ctx.fillStyle = (chosen && goodFeedback()) || revealed ? C.red2 : (chosen ? '#7a817b' : C.ink);
+        if((chosen && goodFeedback()) || revealed) ctx.font=`800 ${lay.fs}px ${SERIF}`; else ctx.font=`600 ${lay.fs}px ${SERIF}`;
+        ctx.fillText(token.text, drawX, y);
+        if((chosen && goodFeedback()) || revealed){
+          ctx.save(); ctx.strokeStyle=C.red; ctx.lineWidth=2.4; ctx.beginPath();
+          ctx.ellipse(drawX+token.w/2-2, y-lay.fs*0.32, token.w/2+8, lay.fs*0.86, -.015, 0, Math.PI*2); ctx.stroke(); ctx.restore();
+        }
+      } else {
+        ctx.fillStyle=C.ink; ctx.font=`600 ${lay.fs}px ${SERIF}`; ctx.fillText(item.text, drawX, y);
+      }
+      drawX += item.w;
+    }
+  }
+  // feedback text
+  const fbY = geom.y + geom.h - 96;
+  ctx.textAlign='left';
+  if(G.feedback){
+    const good = G.feedback.kind==='correct';
+    ctx.fillStyle= good ? C.red : '#59675f';
+    ctx.fillRect(geom.x+30, fbY-16, 4, 42);
+    ctx.fillStyle= good ? C.red2 : '#3e4d45'; ctx.font=`700 14px ${SERIF}`;
+    ctx.fillText(G.feedback.title, geom.x+42, fbY);
+    ctx.fillStyle=C.ink2; ctx.font=`400 13px ${SERIF}`; ctx.fillText(trimToWidth(G.feedback.tip, geom.w-84, `400 13px ${SERIF}`), geom.x+42, fbY+23);
+  } else {
+    ctx.fillStyle='rgba(27,40,34,.35)'; ctx.font=`500 12px ${SERIF}`;
+    ctx.fillText('点一下最该打回的那一处', geom.x+30, fbY);
+    ctx.fillText('圈错或漏看，扣一颗心', geom.x+30, fbY+22);
+  }
+  // page number
+  ctx.fillStyle='rgba(27,40,34,.28)'; ctx.font=`500 10px ${SANS}`; ctx.textAlign='right';
+  ctx.fillText('P.1 / 1', geom.x+geom.w-30, geom.y+geom.h-22);
+  ctx.restore();
+  // bottom instruction
+  ctx.textAlign='center'; ctx.fillStyle='rgba(246,238,220,.55)'; ctx.font=`400 12px ${SERIF}`;
+  ctx.fillText('点中硬伤 + 连击加分 ｜ 漏看或圈错 − 1 颗心', W/2, H-70);
+  ctx.fillStyle='rgba(246,238,220,.28)'; ctx.font=`500 10px ${SERIF}`;
+  ctx.fillText(muted ? '声音已关（按 M 开启）' : '按 M 静音', W/2, H-46);
+}
+function goodFeedback(){ return G.feedback && G.feedback.kind==='correct'; }
+function trimToWidth(text, maxW, font){
+  ctx.font=font; if(ctx.measureText(text).width<=maxW) return text;
+  let s=text; while(s.length>1 && ctx.measureText(s+'…').width>maxW) s=s.slice(0,-1);
+  return s+'…';
+}
+
+function drawOver(now){
+  const t = Math.min(1,(now-G.overAt)/350); const e=1-Math.pow(1-t,3);
+  ctx.save(); ctx.globalAlpha=e;
+  // dark veil
+  const g=ctx.createLinearGradient(0,0,0,H); g.addColorStop(0,'rgba(15,36,29,.9)'); g.addColorStop(1,'rgba(15,36,29,.97)');
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+  // paper card
+  const cw=W-44, ch=Math.min(560,H-150), cx=22, cy=(H-ch)/2-10;
+  ctx.save(); ctx.translate(0,(1-e)*20);
+  ctx.shadowColor='rgba(0,0,0,.4)'; ctx.shadowBlur=30; ctx.shadowOffsetY=14;
+  ctx.fillStyle=C.paper2; roundRect(cx,cy,cw,ch,10); ctx.fill(); ctx.shadowColor='transparent';
+  ctx.fillStyle=C.red; ctx.fillRect(cx,cy,cw,7);
+  ctx.textAlign='center';
+  ctx.fillStyle=C.gold; ctx.font=`600 11px ${SERIF}`; ctx.fillText('审稿结束 · 成绩单', W/2, cy+42);
+  // score
+  ctx.fillStyle=C.ink; ctx.font=`800 ${Math.min(92,W*0.24)}px ${SANS}`; ctx.fillText(String(G.score), W/2, cy+142);
+  const rank = G.score>=2400?'首席红笔':G.score>=1500?'红笔判官':G.score>=800?'准红笔':'实习审稿人';
+  ctx.fillStyle=C.red; ctx.font=`800 26px ${SERIF}`; ctx.fillText(rank, W/2, cy+182);
+  ctx.strokeStyle='rgba(194,59,46,.28)'; ctx.lineWidth=3; ctx.beginPath(); ctx.moveTo(W/2-46,cy+194); ctx.lineTo(W/2+46,cy+194); ctx.stroke();
+  // stats
+  const sy=cy+236;
+  ctx.fillStyle='rgba(27,40,34,.12)'; ctx.fillRect(cx+28,sy-18,cw-56,1);
+  const cols = [ ['抓出', `${G.caught}`], ['最高连击', `×${Math.max(1,G.maxCombo)}`], ['准确率', `${G.attempts?Math.round(G.caught/G.attempts*100):0}%`] ];
+  cols.forEach((col,i)=>{
+    const x=cx+cw*(i+0.5)/3;
+    ctx.fillStyle=C.ink; ctx.font=`800 28px ${SANS}`; ctx.fillText(col[1], x, sy+26);
+    ctx.fillStyle=C.ink2; ctx.font=`500 11px ${SERIF}`; ctx.fillText(col[0], x, sy+46);
+  });
+  // tips
+  const tipY=sy+88;
+  ctx.textAlign='left'; ctx.fillStyle='rgba(27,40,34,.07)'; roundRect(cx+24,tipY-18,cw-48,78,6); ctx.fill();
+  ctx.fillStyle=C.red2; ctx.font=`700 13px ${SERIF}`; ctx.fillText('本轮最狠的一处', cx+38, tipY+2);
+  const worst = G.lastTip || '420 ≠ 418 ≠ 416，样本量三处对不上。';
+  ctx.fillStyle=C.ink2; ctx.font=`400 13px ${SERIF}`; ctx.fillText(trimToWidth(worst, cw-80, `400 13px ${SERIF}`), cx+38, tipY+26);
+  ctx.fillStyle=C.gold; ctx.font=`600 12px ${SERIF}`; ctx.fillText(`历史最高 ${Math.max(G.best,G.score)} 分`, cx+38, tipY+48);
+  // buttons
+  const b1y=cy+ch-128, bh=52, bw=cw-48, bx=cx+24;
+  ctx.fillStyle=C.ink; roundRect(bx,b1y,bw,bh,7); ctx.fill();
+  ctx.fillStyle='#f8f1df'; ctx.textAlign='center'; ctx.font=`700 18px ${SERIF}`; ctx.fillText('再来一局  →', W/2, b1y+34);
+  ctx.strokeStyle='rgba(27,40,34,.3)'; ctx.lineWidth=1.5; roundRect(bx,b1y+64,bw,46,7); ctx.stroke();
+  ctx.fillStyle=C.ink; ctx.font=`600 15px ${SERIF}`; ctx.fillText('复制战绩', W/2, b1y+93);
+  ctx.restore();
+  ctx.restore();
+  G.overBtns = { again:{x:bx,y:b1y,w:bw,h:bh}, share:{x:bx,y:b1y+64,w:bw,h:46} };
+}
+
+function draw(now){
+  drawBackground(now);
+  if(G.mode==='intro') drawIntro(now);
+  else if(G.mode==='play'){
+    drawPlay(now);
+    if(G.toast && now < G.toastUntil){
+      const a=Math.min(1,(G.toastUntil-now)/300);
+      ctx.save(); ctx.globalAlpha=Math.min(1,a+0.2); ctx.fillStyle='rgba(8,20,16,.92)'; ctx.font=`600 14px ${SERIF}`; ctx.textAlign='center';
+      const tw=ctx.measureText(G.toast).width+32; roundRect(W/2-tw/2,H-124,tw,36,18); ctx.fill(); ctx.fillStyle='#f6eedc'; ctx.fillText(G.toast,W/2,H-101); ctx.restore();
+    }
+  }
+  else if(G.mode==='over') drawOver(now);
+}
+
+let last=performance.now();
+function tick(now){
+  const dt = Math.min(50, now-last); last=now;
+  if(G.mode==='play'){
+    G.timeLeft -= dt/1000;
+    if(G.timeLeft <= 0){ G.timeLeft=0; endGame('时间到'); }
+    else {
+      const sec=Math.ceil(G.timeLeft);
+      if(sec<=10 && sec!==G.lastTickSec){ G.lastTickSec=sec; sfx('go'); }
+      if(!G.locked && now - G.roundStart > G.roundDur){ timeUpRound(); }
+      else if(G.locked && now >= G.lockUntil){
+        if(G.hearts<=0){ endGame('三颗心用完'); }
+        else if(G.timeLeft>0){ loadRound(); }
+      }
+    }
+  }
+  draw(now);
+  requestAnimationFrame(tick);
+}
+
+function timeUpRound(){
+  G.locked=true; G.attempts++; G.combo=0; G.hearts--; G.maxCombo=Math.max(G.maxCombo,G.combo);
+  G.feedback={kind:'miss', title:'漏看了', tip:G.round.tip};
+  G.lastTip=G.round.tip; G.lockUntil=performance.now()+1000;
+  G.shakeAt=performance.now(); sfx('wrong');
+}
+function chooseToken(tok){
+  if(G.locked) return;
+  G.attempts++;
+  if(tok.bad){
+    const mult=Math.min(5, G.combo+1);
+    const pts=100*mult;
+    G.score+=pts; G.caught++; G.combo++; G.maxCombo=Math.max(G.maxCombo,G.combo);
+    G.selected=tok; G.locked=true; G.feedback={kind:'correct', title:`抓到了 +${pts}  ${mult>1?`连击 ×${mult}`:''}`, tip:G.round.tip};
+    G.lastTip=G.round.tip; G.lockUntil=performance.now()+640; sfx('correct');
+    if(navigator.vibrate) navigator.vibrate(10);
+  } else {
+    G.selected=tok; G.locked=true; G.hearts--; G.combo=0;
+    G.feedback={kind:'wrong', title:'圈错了，这条没问题', tip:G.round.tip};
+    G.lastTip=G.round.tip; G.lockUntil=performance.now()+1050; G.shakeAt=performance.now(); sfx('wrong');
+    if(navigator.vibrate) navigator.vibrate([8,26,8]);
+  }
+}
+function endGame(reason){
+  if(G.mode!=='play') return;
+  G.mode='over'; G.overAt=performance.now(); G.endReason=reason;
+  if(G.score>G.best){ G.best=G.score; try{ localStorage.setItem('shengao_best', String(G.best)); }catch(e){} }
+}
+
+function pointInRect(px,py,r){ return px>=r.x-6 && px<=r.x+r.w+6 && py>=r.y-6 && py<=r.y+r.h+6; }
+function handleTap(px,py){
+  if(G.mode==='intro'){
+    if(G.introBtn && px>=G.introBtn.x && px<=G.introBtn.x+G.introBtn.w && py>=G.introBtn.y && py<=G.introBtn.y+G.introBtn.h){ sfx('go'); startGame(); }
+    return;
+  }
+  if(G.mode==='play'){
+    if(G.locked) return;
+    for(const t of G.layout.tokens){ if(pointInRect(px,py,t)){ chooseToken(t); return; } }
+    return;
+  }
+  if(G.mode==='over'){
+    const b=G.overBtns; if(!b) return;
+    if(px>=b.again.x && px<=b.again.x+b.again.w && py>=b.again.y && py<=b.again.y+b.again.h){ sfx('go'); startGame(); return; }
+    if(px>=b.share.x && px<=b.share.x+b.share.w && py>=b.share.y && py<=b.share.y+b.share.h){
+      const text=`我在《审稿快枪手》里 60 秒抓出 ${G.caught} 处硬伤，得了 ${G.score} 分，最高连击 ×${Math.max(1,G.maxCombo)}。#抖音小游戏小赛 #三问`;
+      const done=()=>{ G.toast='战绩已复制'; G.toastUntil=performance.now()+1500; };
+      if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done).catch(()=>{ prompt('复制战绩：', text); });
+      else prompt('复制战绩：', text);
+    }
+  }
+}
+cv.addEventListener('pointerdown', e=>{
+  e.preventDefault();
+  const r=cv.getBoundingClientRect();
+  const px=(e.clientX-r.left)*(W/r.width), py=(e.clientY-r.top)*(H/r.height);
+  handleTap(px,py);
+}, {passive:false});
+window.addEventListener('keydown', e=>{
+  if(e.key==='m' || e.key==='M') muted=!muted;
+  if(e.key===' ' && G.mode==='intro'){ startGame(); }
+});
+window.addEventListener('resize', ()=>{ resize(); if(G.round) G.layout=layoutRound(); });
+resize();
+requestAnimationFrame(tick);
+
+// hooks for screenshots / video demo
+window.__game = {
+  start(){ startGame(); },
+  state(){ return {mode:G.mode, score:G.score, combo:G.combo, hearts:G.hearts, timeLeft:G.timeLeft, roundIdx:G.roundIdx, tokens:G.layout?G.layout.tokens.map(t=>({...t})):[]}; },
+  tapToken(bad){ const t=G.layout && G.layout.tokens.find(t=>!!t.bad===bad); if(t) chooseToken(t); },
+  forceRound(i){ G.deck=[i]; G.roundIdx=0; G.timeLeft=42; G.round=null; loadRound(); },
+  setTime(sec){ G.timeLeft=sec; },
+  end(){ endGame('demo'); }
+};
+})();
+</script>
+</body>
+</html>
