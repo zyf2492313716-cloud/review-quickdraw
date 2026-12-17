@@ -478,6 +478,7 @@ function handleTap(px,py){
     return;
   }
   if(G.mode==='over'){
+    if(performance.now() - G.overAt < 400) return; // 进入结算页 400ms 内的点击一律忽略，防连点误触
     const b=G.overBtns; if(!b) return;
     if(px>=b.again.x && px<=b.again.x+b.again.w && py>=b.again.y && py<=b.again.y+b.again.h){ sfx('go'); startGame(); return; }
     if(px>=b.share.x && px<=b.share.x+b.share.w && py>=b.share.y && py<=b.share.y+b.share.h){
